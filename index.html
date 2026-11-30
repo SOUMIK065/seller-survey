@@ -450,6 +450,58 @@ html[lang="bn"] h1,html[lang="hi"] h1,html[lang="bn"] h2,html[lang="hi"] h2{line
     contact: { name: "", reach: "", page: "" },
     ideaOrder: null, t0: 0, secs: null, id: genId(), sending: false, sent: false, lang: "en"
   };
+
+  /*
+   * Anonymous visitor analytics.
+   * This ID is stored separately from the response ID, so repeat visits from
+   * the same browser update one Visitors row instead of creating a new person.
+   * It contains no name, phone number, email address or survey answers.
+   */
+  var VISITOR_KEY = "ss_visitor_id";
+  var VISITOR_ID = store(VISITOR_KEY);
+  if (!/^[A-Za-z][A-Za-z0-9_-]{7,59}$/.test(VISITOR_ID || "")) {
+    VISITOR_ID = genId();
+    store(VISITOR_KEY, VISITOR_ID);
+  }
+
+  function track(ev, step) {
+    if (!CONFIG.ENDPOINT) return;
+    if (["open", "step", "send", "done"].indexOf(ev) < 0) return;
+
+    var eventData = {
+      ev: ev,
+      vid: VISITOR_ID,
+      src: SRC,
+      lang: S.lang
+    };
+    if (typeof step === "number") eventData.step = step;
+
+    var body;
+    try { body = JSON.stringify(eventData); } catch (e) { return; }
+
+    /*
+     * Send as text/plain to avoid a CORS preflight. Beacon/keepalive lets a
+     * page-open or progress event finish even when the visitor closes the tab.
+     * The Apps Script endpoint accepts the JSON body in doPost(e).
+     */
+    try {
+      if (navigator.sendBeacon) {
+        var blob = new Blob([body], { type: "text/plain;charset=UTF-8" });
+        if (navigator.sendBeacon(CONFIG.ENDPOINT, blob)) return;
+      }
+    } catch (e) {}
+
+    try {
+      fetch(CONFIG.ENDPOINT, {
+        method: "POST",
+        body: body,
+        mode: "no-cors",
+        credentials: "omit",
+        keepalive: true
+      }).catch(function () {});
+    } catch (e) {}
+  }
+
   var histOK = false;
 
   /* ================================================================
@@ -834,6 +886,7 @@ html[lang="bn"] h1,html[lang="hi"] h1,html[lang="bn"] h2,html[lang="hi"] h2{line
 
   function renderStep(i) {
     S.step = i;
+    track("step", i + 1);
     clear(app);
     var st = STEPS[i];
     app.appendChild(h("header", { class: "stephead" }, [
@@ -1012,10 +1065,16 @@ html[lang="bn"] h1,html[lang="hi"] h1,html[lang="bn"] h2,html[lang="hi"] h2{line
   function submit() {
     if (S.sending) return;
     var payload = buildPayload();
+    track("send", STEPS.length);
     setSending(true); showFail("");
     send(payload, function (ok) {
       setSending(false);
-      if (ok) { S.sent = true; store("ss_pending", null); renderDone(); }
+      if (ok) {
+        S.sent = true;
+        store("ss_pending", null);
+        track("done", STEPS.length);
+        renderDone();
+      }
       else {
         store("ss_pending", JSON.stringify(payload));
         showFail(tl("Your answers have not been sent yet. Check your internet connection, then tap Send my answers again. Nothing is lost."));
@@ -1046,6 +1105,7 @@ html[lang="bn"] h1,html[lang="hi"] h1,html[lang="bn"] h2,html[lang="hi"] h2{line
   var LNG = param("lang"); if (LNG === "bn" || LNG === "hi") S.lang = LNG;
   document.documentElement.lang = S.lang;
   renderIntro();
+  track("open", 0);
   retryPending();
 })();
 </script>
